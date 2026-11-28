@@ -1,0 +1,9 @@
+# Proposes updates to the pinned GitHub Actions. This repository is published
+# from urlquery's main repository, so accepted updates are applied there and
+# arrive with the next release.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

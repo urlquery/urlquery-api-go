@@ -1,70 +1,115 @@
 # urlquery-api-go
-Go implementation of the public REST API for http://urlquery.net
 
-https://urlquery.net/doc/api/public/v1
+[![Go Reference](https://pkg.go.dev/badge/github.com/urlquery/urlquery-api-go.svg)](https://pkg.go.dev/github.com/urlquery/urlquery-api-go)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Get a APIKEY by creating a account at:
-https://urlquery.net/user/signup
+The Go client for the [urlquery](https://urlquery.net) v2 API. urlquery
+analyzes URLs in an isolated browser and records what they do: redirects,
+HTTP traffic, scripts, downloads, detections and a screenshot.
 
-## Usage example
+With this package you can submit URLs and wait for the reports, read and
+compare reports, search a year of reports, look up reputation, explore Host
+Profile, and manage YARA rules, watchlists and page monitors, with typed
+results for every field.
 
-```golang
+**Documentation: <https://docs.urlquery.net/docs/libraries/go>** ·
+[API reference](https://pkg.go.dev/github.com/urlquery/urlquery-api-go)
+
+> This version is for the v2 API and replaces the earlier client for the
+> deprecated v1 API. Its calls, names and types are new.
+
+## Install
+
+```sh
+go get github.com/urlquery/urlquery-api-go
+```
+
+It needs Go 1.25 or later, and an API key from your
+[urlquery.net](https://urlquery.net) account.
+
+## Example
+
+```go
 package main
 
 import (
-	"flag"
+	"context"
 	"fmt"
 	"log"
 	"os"
 	"time"
-	"github.com/urlquery/urlquery-api-go"
+
+	urlquery "github.com/urlquery/urlquery-api-go"
 )
 
-// Command-line arguments
-var key = flag.String("apikey", "", "urlquery API key")
-var url = flag.String("submit", "", "submit url")
-
 func main() {
-	flag.Parse()
+	ctx := context.Background()
+	c := urlquery.New(os.Getenv("URLQUERY_APIKEY"))
 
-	if *url == "" || *key == "" {
-		flag.PrintDefaults()
-		fmt.Println("\nPlease provide a APIKEY and URL to submit")
-		os.Exit(0)
-	}
-	urlquery.SetDefaultKey(*key)
-
-	submission := urlquery.SubmitJob{
-		Url:    *url,
-		Access: "public", // public, restricted, private
-	}
-
-	queue, err := urlquery.Submit(submission)
+	// Analyze a URL as a restricted report and wait for it.
+	access := urlquery.SubmissionRequestAccessRestricted
+	s, err := c.Submit(ctx, urlquery.SubmissionRequest{URL: "https://example.com/login", Access: &access})
 	if err != nil {
-		log.Fatal("submission failed:", err)
+		log.Fatal(err)
+	}
+	if s, err = c.WaitForSubmission(ctx, s.QueueID, 5*time.Minute); err != nil {
+		log.Fatal(err)
 	}
 
-	// status -> queued, processing, done, failed
-	for queue.Status != "done" && queue.Status != "failed" {
-		time.Sleep(3 * time.Second)
-		queue, err = urlquery.GetQueueStatus(queue.QueueID)
-		if err != nil {
-			panic(err)
+	// The full report: every HTTP transaction, script and artifact.
+	r, err := c.Report(ctx, s.ReportID)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, t := range r.HTTP {
+		fmt.Println(t.Response.StatusCode, t.URL.Addr)
+	}
+
+	// Every other report that loaded the same scripts.
+	for _, script := range r.Javascript.Script {
+		for hit, err := range c.AllSearchResults(ctx, "javascript.script.sha256:"+script.Sha256, urlquery.SearchOptions{}) {
+			if err != nil {
+				log.Fatal(err)
+			}
+			fmt.Println(script.Sha256[:12], hit.ReportID, hit.URL.Addr)
 		}
-
-		fmt.Printf("\rStatus: %s", queue.Status)
 	}
-
-	if queue.Status == "done" {
-		report, _ := urlquery.GetReport(queue.ReportID)
-		fmt.Println(report.String())
-		fmt.Println("\nReport at: https://urlquery.net/report/" + report.ID)
-
-	}
-
-	if queue.Status == "failed" {
-		fmt.Println("Processing URL failed!")
-	}
-
 }
 ```
+
+## How it behaves
+
+- **Typed results.** The models are generated from the API's
+  [OpenAPI description](https://docs.urlquery.net/openapi/public-v2.yaml), so
+  every field of every response, down to the report's transactions, scripts
+  and artifacts, has a Go type.
+- **Paging.** Each list method returns one page; its `All…` method is an
+  iterator over every item, following cursors for you.
+- **Rate limits and retries.** A call waits out a rate limit for its
+  `Retry-After`, and a GET is retried after a server error or a network
+  failure; `WithMaxRetryWait` bounds the waiting. Submissions are never
+  retried once they may have been queued.
+- **Waiting for an analysis.** `WaitForSubmission` polls until the analysis
+  is done or has failed; when it gives up, it returns the last state it saw,
+  so you keep the queue and report IDs.
+- **Errors.** API errors are `*APIError` values with the API's error code,
+  such as `NOT_FOUND` or `RATE_LIMIT_EXCEEDED`.
+- **Hostile content.** Report content comes from the analyzed sites: treat
+  titles, scripts and downloads as untrusted data.
+
+## Contributing
+
+Report bugs and ask for features in the
+[issues](https://github.com/urlquery/urlquery-api-go/issues). Pull requests are
+welcome: this repository is published from urlquery's main repository, so an
+accepted change is applied there and arrives here with the next release.
+`models.gen.go` is generated from the API description; don't edit it by hand.
+For other questions, write to [contact@urlquery.net](mailto:contact@urlquery.net).
+
+```sh
+go test ./...
+```
+
+## License
+
+MIT © [urlquery.net](https://urlquery.net), see [LICENSE](LICENSE).
