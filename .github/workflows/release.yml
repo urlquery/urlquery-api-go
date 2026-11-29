@@ -1,0 +1,43 @@
+name: release
+
+# A v* tag tests the tagged code, creates the GitHub Release with the tag's
+# CHANGELOG.md section as its notes, and asks the Go module proxy for the
+# version, so pkg.go.dev and `go get` see it at once. Go fetches the module
+# from the tag itself; there is nothing to build or upload.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # create the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '/^## /{p = ($2 == v); next} p' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "CHANGELOG.md has no section for $version" >&2
+            exit 1
+          fi
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "urlquery-api-go $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Ask the module proxy for the version
+        run: curl -sSf "https://proxy.golang.org/github.com/urlquery/urlquery-api-go/@v/$GITHUB_REF_NAME.info"
