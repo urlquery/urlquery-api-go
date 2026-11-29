@@ -82,12 +82,7 @@ func New(apiKey string, opts ...Option) *Client {
 		userAgent:    "urlquery-api-go/" + libraryVersion() + " (+https://urlquery.net)",
 		maxRetryWait: 2 * time.Minute,
 		pollInterval: 5 * time.Second,
-		// Downloads and exports can be large, so only the connection and
-		// headers are bounded; callers bound the rest with a context.
-		http: &http.Client{Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			ResponseHeaderTimeout: 2 * time.Minute,
-		}},
+		http:         &http.Client{Transport: defaultTransport()},
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -201,6 +196,9 @@ func (c *Client) download(ctx context.Context, path string, query url.Values, w 
 // failure, as it changes nothing. All waiting together is bounded by
 // WithMaxRetryWait.
 func (c *Client) do(ctx context.Context, method, path string, body []byte, accept string) (*http.Response, error) {
+	if err := checkPath(path); err != nil {
+		return nil, err
+	}
 	var waited time.Duration
 	for attempt := 1; ; attempt++ {
 		resp, err := c.send(ctx, method, path, body, accept)
@@ -300,4 +298,29 @@ func setInt(query url.Values, key string, value int) {
 	}
 }
 
+// defaultTransport is Go's default transport, with its proxy settings and
+// dial, TLS handshake and idle connection timeouts, plus a bound on the wait
+// for response headers. Downloads and exports can be large, so the body is
+// not bounded; callers bound the rest with a context.
+func defaultTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ResponseHeaderTimeout = 2 * time.Minute
+	return t
+}
+
+// escape escapes an ID or host name for a path, so that a value, such as a
+// host name taken from a report, can't reach another endpoint.
 func escape(segment string) string { return url.PathEscape(segment) }
+
+// checkPath refuses a path with an empty, "." or ".." segment: an ID or host
+// name that is empty or a dot segment, which a proxy or server may resolve to
+// another endpoint. Escaping leaves dots alone.
+func checkPath(path string) error {
+	path, _, _ = strings.Cut(path, "?")
+	for _, segment := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return fmt.Errorf("urlquery: %s: an ID or host name is empty, \".\" or \"..\"", path)
+		}
+	}
+	return nil
+}

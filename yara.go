@@ -60,8 +60,9 @@ func (c *Client) CreateYARARule(ctx context.Context, setID string, request YARAR
 	return &out, c.call(ctx, http.MethodPost, "/detection/yara/sets/"+escape(setID)+"/rules", nil, request, &out)
 }
 
-// UpdateYARARule replaces a rule. Set Enabled to false to switch it off;
-// nil keeps its state.
+// UpdateYARARule replaces a rule. The request needs Visibility and
+// AlertVisibility, as on create; to keep them, copy them from YARARule. Set
+// Enabled to false to switch the rule off; nil keeps its state.
 func (c *Client) UpdateYARARule(ctx context.Context, ruleID string, request YARARuleRequest) (*YARARule, error) {
 	var out YARARule
 	return &out, c.call(ctx, http.MethodPut, "/detection/yara/rules/"+escape(ruleID), nil, request, &out)

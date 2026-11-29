@@ -27,39 +27,48 @@ func (c *Client) Submission(ctx context.Context, queueID string) (*Submission, e
 	return &out, c.call(ctx, http.MethodGet, "/submissions/"+escape(queueID), nil, nil, &out)
 }
 
-// ErrWaitTimeout is returned by WaitForSubmission when timeout passes first;
-// the submission is still queued.
+// ErrWaitTimeout is returned by WaitForSubmission when its timeout passes
+// first; the submission is still queued. When the caller's context ends
+// first, WaitForSubmission returns the context's error instead.
 var ErrWaitTimeout = errors.New("urlquery: the analysis did not end before the timeout")
 
 // WaitForSubmission polls a submission until its analysis is done or has
 // failed, at most timeout; zero waits until ctx ends. Check Status: a failed
 // analysis is not an error. Each check is retried as the client retries any
-// GET. When the wait ends early it returns the last state it saw, with
-// ErrWaitTimeout or the error that stopped it, so you keep the queue and
-// report IDs.
+// GET. When the wait ends early it returns the last state it saw, so you keep
+// the queue and report IDs, with ErrWaitTimeout when timeout passed, ctx's
+// error when ctx ended first, or the error that stopped it.
 func (c *Client) WaitForSubmission(ctx context.Context, queueID string, timeout time.Duration) (*Submission, error) {
+	wait := ctx
 	if timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, timeout)
+		wait, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
+	}
+	// Why the wait ended: the caller's context, or the wait's own timeout.
+	ended := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return ErrWaitTimeout
 	}
 	var last *Submission
 	for {
-		s, err := c.Submission(ctx, queueID)
+		s, err := c.Submission(wait, queueID)
 		switch {
 		case err == nil:
 			last = s
 			if s.Status == SubmissionStatusDone || s.Status == SubmissionStatusFailed {
 				return s, nil
 			}
-		case ctx.Err() != nil:
-			return last, ErrWaitTimeout
+		case wait.Err() != nil:
+			return last, ended()
 		default:
 			return last, err
 		}
 		select {
-		case <-ctx.Done():
-			return last, ErrWaitTimeout
+		case <-wait.Done():
+			return last, ended()
 		case <-time.After(c.pollInterval):
 		}
 	}

@@ -2,6 +2,7 @@ package urlquery
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,6 +57,27 @@ func TestAPIError(t *testing.T) {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.Code != "NOT_FOUND" || !IsNotFound(err) {
 		t.Fatalf("%v", err)
+	}
+}
+
+// IDs and host names are escaped, and ones that would reach another endpoint
+// are refused before anything is sent.
+func TestPathValues(t *testing.T) {
+	var paths []string
+	c := stub(t, func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.EscapedPath())
+		fail(w, 404, "NOT_FOUND", "not found")
+	})
+	if _, err := c.Host(t.Context(), "a/b?x=1#f", 0); !IsNotFound(err) {
+		t.Fatalf("%v", err)
+	}
+	for _, value := range []string{"", ".", ".."} {
+		if _, err := c.ReportOverview(t.Context(), value); err == nil || IsNotFound(err) {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+	if len(paths) != 1 || paths[0] != "/public/v2/hosts/a%2Fb%3Fx=1%23f" {
+		t.Fatalf("%q", paths)
 	}
 }
 
@@ -124,6 +146,9 @@ func TestAllSearchResults(t *testing.T) {
 	var pages atomic.Int32
 	c := stub(t, func(w http.ResponseWriter, r *http.Request) {
 		pages.Add(1)
+		if limit := r.URL.Query().Get("limit"); limit != "2" && limit != "100" {
+			t.Errorf("limit %s", limit)
+		}
 		offset := r.URL.Query().Get("offset")
 		ok(w, fmt.Sprintf(`{"query":"q","items":[{"report_id":"o%s"}],"page":{"limit":2,"offset":0,"total_hits":3}}`, offset))
 	})
@@ -136,6 +161,12 @@ func TestAllSearchResults(t *testing.T) {
 	}
 	if n != 2 || pages.Load() != 2 {
 		t.Fatalf("%d results, %d pages", n, pages.Load())
+	}
+	// A page larger than the API allows is sent as its largest page.
+	for _, err := range c.AllSearchResults(t.Context(), "tags:x", SearchOptions{Limit: 500}) {
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -159,6 +190,14 @@ func TestWaitForSubmission(t *testing.T) {
 	s, err = c.WaitForSubmission(t.Context(), "q1", 30*time.Millisecond)
 	if !errors.Is(err, ErrWaitTimeout) || s == nil || s.ReportID != "r1" {
 		t.Fatalf("timeout: %+v %v", s, err)
+	}
+
+	// The caller ending the wait is not the wait's timeout.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	s, err = c.WaitForSubmission(ctx, "q1", time.Minute)
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrWaitTimeout) || s == nil || s.ReportID != "r1" {
+		t.Fatalf("cancelled: %+v %v", s, err)
 	}
 }
 

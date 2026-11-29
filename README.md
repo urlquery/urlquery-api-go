@@ -110,6 +110,14 @@ For other questions, write to [contact@urlquery.net](mailto:contact@urlquery.net
 go test ./...
 ```
 
+`TestLive` runs against the real API when `URLQUERY_E2E_APIKEY` is set. Use a
+key of a test account: it analyzes example.com and creates, then deletes, a
+YARA rule, a watchlist and a page monitor.
+
+[CHANGELOG.md](CHANGELOG.md) lists the changes in each release. Report
+vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes, not in an
+issue.
+
 ## License
 
 MIT © [urlquery.net](https://urlquery.net), see [LICENSE](LICENSE).

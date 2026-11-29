@@ -118,6 +118,9 @@ type SearchOptions struct {
 	Offset int
 }
 
+// maxSearchLimit is the most results a search page can hold.
+const maxSearchLimit = 100
+
 // maxSearchWindow is the most results a search can reach.
 const maxSearchWindow = 10_000
 
@@ -137,7 +140,7 @@ func (c *Client) SearchReports(ctx context.Context, query string, opts SearchOpt
 // TotalHits or the window is reached.
 func (c *Client) AllSearchResults(ctx context.Context, query string, opts SearchOptions) iter.Seq2[ReportOverview, error] {
 	return func(yield func(ReportOverview, error) bool) {
-		limit := cmp.Or(opts.Limit, 100)
+		limit := min(cmp.Or(opts.Limit, maxSearchLimit), maxSearchLimit) // the API refuses larger pages
 		for offset := opts.Offset; offset < maxSearchWindow; offset += limit {
 			p, err := c.SearchReports(ctx, query, SearchOptions{Limit: min(limit, maxSearchWindow-offset), Offset: offset})
 			if err != nil {
